@@ -1,156 +1,189 @@
-# Google ADK Bootstrap
+# SSH AI
 
-A minimal Node.js starter project for building AI agents using Google's Agent Development Kit (ADK), Gemini, and Google Search.
+SSH AI is an experimental command-line assistant for inspecting and managing a
+remote Linux server with natural-language requests. It combines Google Gemini,
+Google's Agent Development Kit (ADK), and SSH to:
 
-This project provides a simple command-line interface that allows users to interact with an AI agent capable of searching the web and answering questions in natural language.
+1. inspect the remote environment;
+2. generate context-aware shell commands;
+3. ask for confirmation; and
+4. run approved commands over SSH.
 
-## Features
+The agent is configured as a DevOps and Linux deployment assistant. It can help
+with Git repositories, Node.js applications, Docker, Docker Compose, processes,
+ports, services, logs, and general deployment troubleshooting.
 
-- Google Agent Development Kit (`@google/adk`)
-- Gemini AI integration
-- Built-in Google Search tool
-- Interactive command-line interface
-- Ephemeral agent sessions
-- Native Node.js environment variable loading
-- No additional runtime dependencies besides Google ADK
-- Easily extensible with custom tools and agents
+> **Warning**
+>
+> This application can execute arbitrary shell commands on a remote server.
+> Treat it as a prototype, review every proposed command, and connect with a
+> restricted, non-root account.
 
-## Prerequisites
+## Requirements
 
-- Node.js 22 or higher
+- Node.js 20.12 or newer (`process.loadEnvFile()` is used)
 - npm
-- Google Gemini API key
+- A Google Gemini API key
+- An SSH-accessible Linux server
+- Password-based SSH authentication
+- The server's trusted host-key fingerprint
 
-Get your API key from [Google AI Studio](https://aistudio.google.com/apikey).
+Private-key authentication is not currently enabled in the implementation.
 
-## Getting Started
-
-### 1. Install dependencies
+## Installation
 
 ```bash
+git clone <repository-url>
+cd ssh-ai
 npm install
 ```
 
-If starting from scratch:
+## Configuration
 
-```bash
-npm install @google/adk
-```
-
-### 2. Configure environment variables
-
-Create a `.env` file in the project root:
+Create a local `.env` file. Do not commit this file.
 
 ```env
-GOOGLE_GENAI_API_KEY=your_api_key_here
+GOOGLE_GENAI_API_KEY=your_gemini_api_key
+
+SSH_HOST=server.example.com
+SSH_PORT=22
+SSH_USERNAME=restricted_user
+SSH_PASSWORD=your_ssh_password
+SSH_HOST_FINGERPRINT=trusted_server_fingerprint
+
+# Optional label shown in the CLI prompt
+SSH_ALIAS=staging
 ```
 
-Never commit your `.env` file to version control.
+| Variable | Required | Purpose |
+| --- | --- | --- |
+| `GOOGLE_GENAI_API_KEY` | Yes | Authenticates requests to Gemini. |
+| `SSH_HOST` | Yes | Remote server hostname or IP address. |
+| `SSH_PORT` | No | SSH port; defaults to `22`. |
+| `SSH_USERNAME` | Yes | Remote SSH user. |
+| `SSH_PASSWORD` | Yes | Password used by the current SSH implementation. |
+| `SSH_HOST_FINGERPRINT` | Yes | Expected SHA-256 host-key hash used to verify the server. |
+| `SSH_ALIAS` | No | Friendly name displayed in the prompt. |
 
-### 3. Run the application
+The repository's `.env.example` currently lists the AI provider variables only,
+so add the SSH variables shown above to your local `.env`. `DEEPSEEK_API_KEY`
+appears in that example but is not used by the current source code.
+
+## Usage
+
+Start the interactive CLI:
 
 ```bash
 node main.js
 ```
 
-Enter your query when prompted:
+Then describe the desired outcome:
 
 ```text
-What do you want to search on google ?
+staging :> Check whether the web application is healthy
 ```
 
-The agent will process your query, use Google Search when needed, and print its response directly to the terminal.
+The agent may inspect the server before returning a JSON list of proposed shell
+commands. Each proposed command is displayed with a confirmation prompt:
+
+- `y` — run this command;
+- `n` or Enter — skip this command;
+- `a` or `all` — run this and the remaining commands without more prompts;
+- `q` or `quit` — stop the current command batch.
+
+Use `Ctrl+C` to terminate the CLI.
+
+## How It Works
+
+```text
+Natural-language request
+        |
+        v
+Gemini deployment agent
+        |
+        +-- read-only SSH inspection tool
+        |
+        v
+JSON array of proposed commands
+        |
+        v
+Per-command user approval
+        |
+        v
+Remote execution over SSH
+```
+
+1. `main.js` loads `.env` and starts an ADK `InMemoryRunner`.
+2. `agent.js` configures a Gemini agent using `gemini-flash-latest`.
+3. The agent can call the SSH tool to discover relevant server state.
+4. The agent returns shell commands as a JSON array.
+5. The CLI asks the user whether each command should run.
+6. Approved commands are executed through `ssh2`.
+7. Responses and command results are accumulated as context for later requests
+   during the same process.
+
+Although ADK runs each request through an ephemeral session, the CLI manually
+passes its accumulated context into subsequent requests.
 
 ## Project Structure
 
 ```text
-google-adk-bootstrap/
-├── agent.js
-├── main.js
-├── package.json
-├── .env
+ssh-ai/
+├── tools/
+│   └── ssh.js        # SSH connection and ADK inspection tool
+├── agent.js          # Agent role, model, rules, and output contract
+├── console.js        # Readline prompt helper
+├── main.js           # Interactive loop, approvals, and command execution
+├── .env.example      # Environment-variable template
 ├── .gitignore
+├── package.json
 └── README.md
 ```
 
-| File           | Description                                                                |
-| -------------- | -------------------------------------------------------------------------- |
-| `agent.js`     | Agent definition, model, instructions, tools and application configuration |
-| `main.js`      | CLI interface and agent execution                                          |
-| `package.json` | Project dependencies and configuration                                     |
-| `.env`         | Environment variables and API credentials                                  |
-| `.gitignore`   | Files excluded from version control                                        |
+## Security Considerations
 
-## Agent Configuration
+- **Inspection commands run automatically.** The agent is instructed to use
+  only read-only inspection commands, but this restriction is prompt-based and
+  is not enforced by a command allowlist or sandbox.
+- **Approved commands have full SSH-user access.** Verify paths, quoting,
+  redirects, pipelines, and destructive operations before approving anything.
+- **Server data is sent to the model.** Relevant command output, repository
+  information, logs, and accumulated session context may be included in Gemini
+  requests. Do not use the tool where this would expose sensitive data.
+- **Use least privilege.** Prefer a dedicated account without unrestricted
+  `sudo`, production credentials, or access to unrelated applications.
+- **Keep secrets local.** `.env` is ignored by Git. Never paste API keys,
+  passwords, private keys, tokens, or secret environment values into requests.
+- **Verify the host key independently.** Set
+  `SSH_HOST_FINGERPRINT` from a trusted source before connecting.
+- **Be careful with `all`.** It removes confirmation for the rest of the
+  current generated command list.
 
-The agent is defined in `agent.js` using `LlmAgent`.
+## Current Limitations
 
-```javascript
-export const rootAgent = new LlmAgent({
-  name: "search_assistant",
-  description: "An assistant that can search the web.",
-  model: "gemini-flash-latest",
-  instruction:
-    "You are a helpful assistant. Answer user questions using Google Search when needed.",
-  tools: [GOOGLE_SEARCH],
-});
-```
+- Password authentication is the only active SSH authentication method.
+- Each SSH command creates a new connection, so shell state and working
+  directories do not persist between commands.
+- Commands are executed asynchronously rather than strictly waiting for each
+  preceding command to finish.
+- Agent output is expected to be valid JSON; malformed output is not recovered
+  automatically.
+- The 30-second SSH operation timeout is fixed in the source.
+- There is no automated test suite or configured `npm start` script.
+- Read-only inspection is governed by agent instructions rather than technical
+  enforcement.
 
-The agent is wrapped inside an ADK application:
+## Main Dependencies
 
-```javascript
-export const app = new App({
-  name: "agents",
-  rootAgent: rootAgent,
-});
-```
-
-## How It Works
-
-1. The application loads environment variables.
-2. The CLI prompts the user for a query.
-3. The query is passed to the agent through `InMemoryRunner`.
-4. Gemini processes the query and determines whether Google Search is needed.
-5. The runner receives agent execution events.
-6. The final response is printed to the terminal.
-7. The CLI closes.
-
-The application uses `runEphemeral()`, meaning each execution runs in a temporary session without persistent conversation history.
-
-## Extending the Agent
-
-This repository is designed as a lightweight starting point for more advanced AI agents.
-
-Possible extensions include:
-
-- Custom function tools
-- SSH integrations
-- REST API integrations
-- Database connections
-- Multi-agent orchestration
-- Persistent conversation sessions
-- MCP integrations
-- Automated workflows
-- Application monitoring and diagnostics
-
-## Technologies
-
-| Technology       | Purpose                     |
-| ---------------- | --------------------------- |
-| Node.js 22+      | JavaScript runtime          |
-| Google ADK       | Agent development framework |
-| Google Gemini    | Large language model        |
-| Google Search    | Web search and grounding    |
-| Node.js Readline | Interactive CLI             |
+| Package | Purpose |
+| --- | --- |
+| `@google/adk` | Agent configuration and execution |
+| `ssh2` | SSH connections and remote command execution |
+| `zod` | ADK tool parameter schema |
 
 ## Resources
 
-- [Google ADK Documentation](https://adk.dev/)
-- [Google ADK JavaScript SDK](https://github.com/google/adk-js)
-- [Gemini API Documentation](https://ai.google.dev/)
-- [Google AI Studio](https://aistudio.google.com/)
-- [Node.js Documentation](https://nodejs.org/docs/latest-v22.x/api/)
-
----
-
-A lightweight bootstrap for experimenting with Google ADK and building AI-powered Node.js applications.
+- [Google ADK documentation](https://google.github.io/adk-docs/)
+- [Google ADK JavaScript repository](https://github.com/google/adk-js)
+- [Gemini API documentation](https://ai.google.dev/gemini-api/docs)
+- [`ssh2` documentation](https://github.com/mscdex/ssh2)
